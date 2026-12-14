@@ -1,51 +1,30 @@
 /**
- * 랜딩 페이지(/welcome) 노출 제어.
- * - 비로그인 사용자가 홈에 처음 들어오면 랜딩을 먼저 보여줍니다.
- * - "나가기"·"둘러볼래요"를 누르거나 로그인에 성공하면 그 뒤로는 다시 띄우지 않습니다.
+ * 랜딩(/welcome) 노출 제어 — 웹과 같은 규칙.
+ * 비로그인 사용자가 처음 앱을 열면 랜딩을 먼저 보여 주고, "둘러볼래요"·로그인 뒤에는 다시 띄우지 않는다.
+ * 웹은 브라우저 저장소를 썼지만 앱은 기기 저장소(AsyncStorage) 하나로 충분하다.
  *
- * 저장은 localStorage + 쿠키 이중으로 합니다.
- *  - localStorage: 기본 경로. 시크릿 모드·일부 인앱 브라우저에서 막힐 수 있습니다.
- *  - 쿠키(1년): localStorage 가 막힌 환경의 대비책.
- * 둘 중 하나만 남아 있어도 "이미 봤음"으로 칩니다.
- *
- * 한계: 기기가 아니라 "브라우저" 단위입니다. 카카오톡 인앱 브라우저로 링크를 열면
- * 기본 브라우저와 저장소가 분리돼 있어 그 브라우저에서는 한 번 더 보게 됩니다.
- * 그것까지 없애려면 로그인 계정에 기록해야 합니다(서버 플래그).
+ * 메모리 표시를 같이 둔다: AsyncStorage 쓰기는 비동기라, "둘러볼래요" 직후 홈이 바로 읽으면
+ * 아직 저장 전이라 랜딩으로 되돌아갈 수 있다. 같은 앱 실행 안에서는 메모리 값이 먼저 이긴다.
  */
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
 const KEY = "mm-landing-dismissed";
-const LEGACY_SESSION_KEY = "mm-landing-dismissed"; // 예전 sessionStorage 키(동일 이름)
-const MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
-function readCookie(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.cookie.split("; ").some((c) => c === `${KEY}=1` || c.startsWith(`${KEY}=1;`));
-}
+let dismissedInMemory = false;
 
-function writeCookie(): void {
-  if (typeof document === "undefined") return;
-  const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${KEY}=1; path=/; max-age=${MAX_AGE_SECONDS}; SameSite=Lax${secure}`;
-}
-
-export function hasDismissedLanding(): boolean {
+export async function hasDismissedLanding(): Promise<boolean> {
+  if (dismissedInMemory) return true;
   try {
-    if (localStorage.getItem(KEY) === "1") return true;
-    // 예전 버전에서 이번 세션에만 눌러둔 사용자는 영구 저장으로 승격시킵니다.
-    if (sessionStorage.getItem(LEGACY_SESSION_KEY) === "1") {
-      dismissLanding();
-      return true;
-    }
+    const stored = (await AsyncStorage.getItem(KEY)) === "1";
+    if (stored) dismissedInMemory = true;
+    return stored;
   } catch {
-    /* 저장소 접근 불가 환경 — 쿠키로 넘어갑니다 */
+    return false;
   }
-  return readCookie();
 }
 
-export function dismissLanding(): void {
-  try {
-    localStorage.setItem(KEY, "1");
-  } catch {
-    /* 무시 — 쿠키가 받아줍니다 */
-  }
-  writeCookie();
+/** 즉시 메모리에 반영하고, 기기 저장이 끝나면 resolve 한다 (기다리지 않아도 같은 실행 안에서는 안전) */
+export function dismissLanding(): Promise<void> {
+  dismissedInMemory = true;
+  return AsyncStorage.setItem(KEY, "1").catch(() => undefined);
 }

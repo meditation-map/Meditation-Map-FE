@@ -1,59 +1,48 @@
-import React from "react";
-import styled from "styled-components";
-import Icon from "@/components/common/Icon";
+import { Pressable, StyleSheet } from "react-native";
+import Svg, { Path } from "react-native-svg";
 import { useFavoritesStore } from "@/stores/favoritesStore";
+import { colors } from "@/theme";
+import { useAccent } from "@/theme/accent";
 
-/**
- * 시안의 favorite 아이콘. 가변 폰트의 FILL 축을 0↔1 로 옮기며 채워지므로,
- * 예전처럼 선/채움 SVG 두 장을 겹쳐 두지 않아도 같은 전환이 납니다.
- */
-const Button = styled.button<{ $active?: boolean }>`
-  flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  color: ${({ theme, $active }) => ($active ? theme.colors.error : "inherit")};
-  transition: color 0.35s ease;
+const HEART_PATH =
+  "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z";
 
-  &:hover {
-    color: ${({ theme }) => theme.colors.error};
-  }
-
-  &:focus-visible {
-    outline: 2px solid ${({ theme }) => theme.colors.primary300};
-    outline-offset: 2px;
-  }
-`;
-
-interface FavoriteButtonProps {
+type Props = {
   placeId: string;
-}
-
-const FavoriteButton = ({ placeId }: FavoriteButtonProps) => {
-  const { isFavorite, toggleFavorite } = useFavoritesStore();
-  const active = isFavorite(placeId);
-
-  const handleClick = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    toggleFavorite(placeId);
-  };
-
-  return (
-    <Button
-      type="button"
-      $active={active}
-      onClick={handleClick}
-      aria-label={active ? "찜 해제" : "찜하기"}
-    >
-      <Icon name="favorite" filled={active} size={20} />
-    </Button>
-  );
+  size?: number;
+  /** 사진 위에 올릴 때 흰 원 배경 */
+  onImage?: boolean;
 };
 
-export default FavoriteButton;
+/** 찜 토글 (웹 FavoriteButton 대응). 부모 카드의 onPress 로 이벤트가 새지 않는다 — RN Pressable 은 버블링 없음 */
+export default function FavoriteButton({ placeId, size = 22, onImage }: Props) {
+  const active = useFavoritesStore((s) => s.favorites.includes(placeId));
+  const toggle = useFavoritesStore((s) => s.toggleFavorite);
+  const accent = useAccent();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={active ? "찜 해제" : "찜하기"}
+      accessibilityState={{ selected: active }}
+      hitSlop={10}
+      onPress={() => toggle(placeId)}
+      style={({ pressed }) => [styles.btn, onImage && styles.onImage, pressed && { transform: [{ scale: 0.92 }] }]}
+    >
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path
+          d={HEART_PATH}
+          fill={active ? accent.p600 : "none"}
+          stroke={active ? accent.p600 : colors.warmGray}
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  btn: { padding: 4, alignItems: "center", justifyContent: "center" },
+  onImage: { backgroundColor: "rgba(255,255,255,0.92)", borderRadius: 999, padding: 8 },
+});

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <g fill="none" stroke="#111111" stroke-width="52" stroke-linecap="round" stroke-linejoin="round">
+    
+    
+    <path id="letter-I" d="M 90 186 L 90 326" />
+
+    
+    <path id="letter-R" d="M 168 326 L 168 186 L 218 186 A 38 38 0 0 1 218 262 L 168 262 M 211 262 L 251 326" />
+
+    
+    <circle id="letter-O" cx="384" cy="256" r="70" />
+    
+  </g>
+</svg>
