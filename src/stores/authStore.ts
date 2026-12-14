@@ -1,125 +1,125 @@
+/**
+ * 로그인 상태 (Supabase Auth). 웹 authStore 와 같은 필드 이름(accessToken·email·role·authReady)을 유지해
+ * 화면 코드가 그대로 옮겨지게 한다. accessToken 은 "세션 있음" 표시로만 쓴다.
+ */
+import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
+import type { Provider } from "@supabase/supabase-js";
 import { create } from "zustand";
-import { getMeditationApiBaseUrl } from "@/services/meditation/repositories/apiConfig";
-import { clearLegacyAuthArtifacts } from "@/stores/authCookie";
+import type { ConsentRecord } from "@/components/profile/terms";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
-const STAFF_ROLES = new Set(["ADMIN", "DEV", "EMPLOYEE"]);
-
-/**
- * BE 미인증 응답(SpaUnauthorizedEntryPoint)은 Accept 에 application/json 이 있어야 401 JSON 을 주고,
- * 없으면(브라우저 기본 Accept) /profile 로 302 를 보낸다. fetch 는 그 교차 출처 리다이렉트에서 TypeError 를 던져
- * 401 처리(SSE 재연결 중단·로그인 문구)가 동작하지 않는다(QA R2-1). 그래서 API 호출은 기본으로 이 값을 보낸다.
- */
-export const JSON_ACCEPT = "application/json";
-
-/** JWT는 HttpOnly 쿠키에만 존재하므로 프론트 상태에는 세션 존재 여부만 표시합니다. */
-export const COOKIE_SESSION_MARKER = "__http_only_cookie_session__";
+/** 직원 권한 — ADMIN(운영) · DEVELOPER(운영 + 회원 권한 지정). supabase 20261214010000_roles_admin_developer.sql */
+export const STAFF_ROLES = new Set(["ADMIN", "DEVELOPER"]);
 
 /**
- * 로그아웃 직전에 돌릴 정리 작업(예: FCM 토큰 해제 DELETE /me/push-tokens).
- * 해제 API 는 인증이 필요하므로 /auth/logout 보다 먼저 불러야 합니다.
- * 스토어가 알림 모듈을 직접 import 하면 순환 의존이 생겨 등록 방식으로 둡니다.
+ * 소셜 로그인. 카카오·구글은 Supabase 기본 공급자,
+ * 네이버는 Supabase 커스텀 OAuth 공급자 `custom:naver` (docs/SUPABASE.md · supabase/functions/naver-userinfo).
  */
-type BeforeLogoutHook = () => Promise<void>;
-const beforeLogoutHooks = new Set<BeforeLogoutHook>();
-const BEFORE_LOGOUT_TIMEOUT_MS = 3000;
+export type SocialProvider = "kakao" | "google" | "naver";
 
-export function onBeforeLogout(hook: BeforeLogoutHook): () => void {
-  beforeLogoutHooks.add(hook);
-  return () => beforeLogoutHooks.delete(hook);
-}
-
-async function runBeforeLogoutHooks(): Promise<void> {
-  if (beforeLogoutHooks.size === 0) return;
-  const all = Promise.allSettled(Array.from(beforeLogoutHooks, (h) => h()));
-  // 정리 작업이 느려도 로그아웃 자체는 막지 않습니다.
-  await Promise.race([all, new Promise((r) => setTimeout(r, BEFORE_LOGOUT_TIMEOUT_MS))]);
-}
+const OAUTH_PROVIDER: Record<SocialProvider, string> = { kakao: "kakao", google: "google", naver: "custom:naver" };
 
 interface AuthState {
   accessToken: string | null;
+  userId: string | null;
   email: string | null;
   role: string | null;
   authReady: boolean;
   bootstrapAuth: () => Promise<void>;
-  setSession: (accessToken?: string, email?: string, role?: string | null) => Promise<void>;
+  signInWithProvider: (provider: SocialProvider) => Promise<"ok" | "cancelled">;
+  /** 가입 1/4 에서 받은 약관 동의를 계정 메타데이터에 남긴다 */
+  saveConsents: (consents: ConsentRecord) => Promise<void>;
   logout: () => Promise<void>;
   isStaff: () => boolean;
   isAuthenticated: () => boolean;
-  authHeader: () => undefined;
+}
+
+let listening = false;
+
+async function loadRole(userId: string): Promise<string> {
+  const { data } = await getSupabase().from("profiles").select("role").eq("id", userId).maybeSingle();
+  return data?.role ?? "MEMBER";
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   accessToken: null,
+  userId: null,
   email: null,
   role: null,
   authReady: false,
+
   bootstrapAuth: async () => {
-    clearLegacyAuthArtifacts();
-    const base = getMeditationApiBaseUrl();
-    if (!base) {
-      set({ accessToken: null, email: null, role: null, authReady: true });
+    if (!isSupabaseConfigured) {
+      set({ accessToken: null, userId: null, email: null, role: null, authReady: true });
       return;
     }
-    try {
-      const res = await fetch(`${base}/me`, { credentials: "include", headers: { Accept: JSON_ACCEPT } });
-      if (res.ok) {
-        const me = (await res.json()) as { username?: string; email?: string; role?: string };
-        const account = me.email ?? me.username ?? "";
-        const role = me.role ?? "MEMBER";
-        set({
-          accessToken: COOKIE_SESSION_MARKER,
-          email: account || null,
-          role,
-          authReady: true,
-        });
-        return;
-      }
-    } catch {
-      // guest 처리
+    const sb = getSupabase();
+    if (!listening) {
+      listening = true;
+      sb.auth.onAuthStateChange((_event, session) => {
+        if (!session) {
+          set({ accessToken: null, userId: null, email: null, role: null, authReady: true });
+          return;
+        }
+        set({ accessToken: session.access_token, userId: session.user.id, email: session.user.email ?? null });
+        void loadRole(session.user.id).then((role) => set({ role }));
+      });
     }
-    set({ accessToken: null, email: null, role: null, authReady: true });
+    const { data } = await sb.auth.getSession();
+    const session = data.session;
+    if (!session) {
+      set({ accessToken: null, userId: null, email: null, role: null, authReady: true });
+      return;
+    }
+    const role = await loadRole(session.user.id).catch(() => "MEMBER");
+    set({
+      accessToken: session.access_token,
+      userId: session.user.id,
+      email: session.user.email ?? null,
+      role,
+      authReady: true,
+    });
   },
-  setSession: async () => {
-    set({ accessToken: COOKIE_SESSION_MARKER, email: null, role: null, authReady: false });
+
+  signInWithProvider: async (provider) => {
+    const sb = getSupabase();
+    const redirectTo = Linking.createURL("auth/callback");
+    const { data, error } = await sb.auth.signInWithOAuth({
+      // 커스텀 공급자(custom:*)는 supabase-js 의 Provider 목록에 없어 넓혀 넘긴다
+      provider: OAUTH_PROVIDER[provider] as Provider,
+      options: { redirectTo, skipBrowserRedirect: true },
+    });
+    if (error || !data.url) throw new Error(error?.message ?? "로그인을 시작하지 못했어요.");
+    const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+    if (result.type !== "success") return "cancelled";
+    const url = new URL(result.url);
+    const errorDescription = url.searchParams.get("error_description");
+    if (errorDescription) throw new Error(errorDescription);
+    const code = url.searchParams.get("code");
+    if (!code) throw new Error("로그인 응답에 code 가 없어요.");
+    const { error: exchangeError } = await sb.auth.exchangeCodeForSession(code);
+    if (exchangeError) throw new Error(exchangeError.message);
     await get().bootstrapAuth();
+    return "ok";
   },
+
+  saveConsents: async (consents) => {
+    const { error } = await getSupabase().auth.updateUser({ data: { consents } });
+    if (error) throw new Error("약관 동의를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.");
+  },
+
   logout: async () => {
-    const base = getMeditationApiBaseUrl();
-    if (base && get().accessToken) {
-      await runBeforeLogoutHooks();
-    }
-    if (base) {
+    if (isSupabaseConfigured) {
       try {
-        await fetch(`${base}/auth/logout`, { method: "POST", credentials: "include" });
+        await getSupabase().auth.signOut();
       } catch {
-        // 로컬 상태는 항상 비웁니다.
+        // 로컬 상태는 항상 비운다
       }
     }
-    clearLegacyAuthArtifacts();
-    set({ accessToken: null, email: null, role: null, authReady: true });
+    set({ accessToken: null, userId: null, email: null, role: null, authReady: true });
   },
+
   isStaff: () => STAFF_ROLES.has(get().role ?? ""),
   isAuthenticated: () => !!get().accessToken,
-  authHeader: () => undefined,
 }));
-
-export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const base = getMeditationApiBaseUrl();
-  if (!base) throw new Error("VITE_API_BASE_URL 미설정");
-
-  const headers = new Headers(init.headers);
-  if (!headers.has("Accept")) headers.set("Accept", JSON_ACCEPT);
-  if (init.body && !headers.has("Content-Type") && !(init.body instanceof FormData)) {
-    headers.set("Content-Type", "application/json");
-  }
-  const url = path.startsWith("/") ? `${base}${path}` : `${base}/${path}`;
-  return fetch(url, { ...init, headers, credentials: "include" });
-}
-
-/** SSE 재연결 전 세션 확인(/me · /admin/auth/me). 2xx 면 살아 있음. */
-export async function sessionAlive(path: string): Promise<boolean> {
-  const base = getMeditationApiBaseUrl();
-  if (!base) return false;
-  const res = await fetch(`${base}${path}`, { credentials: "include", headers: { Accept: JSON_ACCEPT } });
-  return res.ok;
-}

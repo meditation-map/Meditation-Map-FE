@@ -1,32 +1,23 @@
+/**
+ * 찜(즐겨찾기). 기기에 먼저 저장하고, 로그인 상태면 서버(favorite_places)와 맞춘다 — 웹과 같은 동작.
+ */
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
-import { apiFetch, useAuthStore } from "@/stores/authStore";
-import { getMeditationApiBaseUrl } from "@/services/meditation/repositories/apiConfig";
+import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { useAuthStore } from "@/stores/authStore";
 
 const STORAGE_KEY = "meditation-favorites";
 
-const loadFavorites = (): string[] => {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+const save = (ids: string[]) => {
+  void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(ids)).catch(() => undefined);
 };
 
-const saveFavorites = (ids: string[]) => {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(ids));
-  } catch {
-    // ignore
-  }
-};
+const canSync = () => isSupabaseConfigured && useAuthStore.getState().isAuthenticated();
 
 interface FavoritesStoreState {
   favorites: string[];
+  loaded: boolean;
+  load: () => Promise<void>;
   toggleFavorite: (placeId: string) => void;
   isFavorite: (placeId: string) => boolean;
   replaceAll: (placeIds: string[]) => void;
@@ -35,52 +26,55 @@ interface FavoritesStoreState {
 }
 
 export const useFavoritesStore = create<FavoritesStoreState>((set, get) => ({
-  favorites: loadFavorites(),
+  favorites: [],
+  loaded: false,
+  load: async () => {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      set({ favorites: Array.isArray(parsed) ? parsed.map(String) : [], loaded: true });
+    } catch {
+      set({ loaded: true });
+    }
+  },
   replaceAll: (placeIds) => {
     const next = [...new Set(placeIds)];
-    saveFavorites(next);
+    save(next);
     set({ favorites: next });
   },
   pullFromServer: async () => {
-    if (!getMeditationApiBaseUrl() || !useAuthStore.getState().isAuthenticated()) return;
+    if (!canSync()) return;
     try {
-      const res = await apiFetch("/me/favorites");
-      if (!res.ok) return;
-      const data = (await res.json()) as { placeIds: string[] };
-      const next = Array.isArray(data.placeIds) ? data.placeIds : [];
-      saveFavorites(next);
+      const { data, error } = await getSupabase()
+        .from("favorite_places")
+        .select("place_id")
+        .order("created_at");
+      if (error) return;
+      const next = (data ?? []).map((r) => String(r.place_id));
+      save(next);
       set({ favorites: next });
     } catch {
-      // ignore
+      // 무시
     }
   },
   pushToServer: async (placeIds) => {
-    if (!getMeditationApiBaseUrl() || !useAuthStore.getState().isAuthenticated()) return;
+    if (!canSync()) return;
     try {
-      const res = await apiFetch("/me/favorites", {
-        method: "PUT",
-        body: JSON.stringify({ placeIds }),
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { placeIds: string[] };
-      const next = Array.isArray(data.placeIds) ? data.placeIds : placeIds;
-      saveFavorites(next);
+      const { data, error } = await getSupabase().rpc("replace_my_favorites", { place_ids: placeIds });
+      if (error) return;
+      const next = Array.isArray(data) ? data.map(String) : placeIds;
+      save(next);
       set({ favorites: next });
     } catch {
-      // ignore
+      // 무시
     }
   },
   toggleFavorite: (placeId) => {
-    const state = get();
-    const exists = state.favorites.includes(placeId);
-    const next = exists
-      ? state.favorites.filter((id) => id !== placeId)
-      : [...state.favorites, placeId];
-    saveFavorites(next);
+    const current = get().favorites;
+    const next = current.includes(placeId) ? current.filter((id) => id !== placeId) : [...current, placeId];
+    save(next);
     set({ favorites: next });
-    if (getMeditationApiBaseUrl() && useAuthStore.getState().isAuthenticated()) {
-      void get().pushToServer(next);
-    }
+    if (canSync()) void get().pushToServer(next);
   },
   isFavorite: (placeId) => get().favorites.includes(placeId),
 }));

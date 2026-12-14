@@ -3,8 +3,7 @@ import {
   fetchExpertById,
   fetchExperts,
   fetchExpertsByRegionId,
-  getExpertsRepository,
-} from "./repositories/expertsRepository";
+} from "./repositories/catalogRepository";
 import { useCatalogStore } from "@/stores/catalogStore";
 
 export const getExperts = (): MeditationExpert[] => useCatalogStore.getState().experts;
@@ -20,4 +19,4 @@ export const getExpertsByRegion = (regionId: string): MeditationExpert[] => {
   return experts.filter((e) => e.regionIds.includes(regionId));
 };
 
-export { fetchExperts, fetchExpertById, fetchExpertsByRegionId, getExpertsRepository };
+export { fetchExperts, fetchExpertById, fetchExpertsByRegionId };

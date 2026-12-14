@@ -51,6 +51,10 @@ export interface PlaceProgram {
   reviews: PlaceProgramReview[];
   /** 공개 화면 노출 여부 — true 면 숨김(관리자에게만 보임). 없으면 노출 */
   hidden?: boolean;
+  /** 가격(원) — 메인 "추천 클래스 & 프로그램" 카드. 없으면 "가격 문의" */
+  price?: number;
+  /** 카드 위 짧은 정보 (예: "2박 3일", "정원 8명") */
+  highlights?: string[];
 }
 
 /** 명상센터 강사 */
@@ -75,8 +79,6 @@ export interface MeditationPlace {
   shortDescription: string;
   description: string;
   address: string;
-  /** 상세 주소(층·호수 등). 오너 편집(C4)으로 생긴 키 — 없을 수 있음 */
-  addressDetail?: string;
   /** 지도 마커 위도 (관리자가 주소 검색 후 직접 보정). 없으면 주소 지오코딩으로 표시 */
   lat?: number;
   /** 지도 마커 경도 */
@@ -92,6 +94,8 @@ export interface MeditationPlace {
   admissionFee?: string;
   /** 명상지 | 명상센터 (센터면 강사 블록·UI 라벨) */
   venueKind?: "명상지" | "명상센터";
+  /** 요가 / 명상 (관리자가 data.discipline 에 지정, 없으면 테마·이름으로 짐작) */
+  discipline?: "yoga" | "meditation";
   /** 프로그램·후기 모달 데이터 */
   programs?: PlaceProgram[];
   /** 명상센터 전용 강사 소개·강사 후기 */
@@ -109,11 +113,6 @@ export interface MeditationFilters {
   keyword: string;
   sortBy: SortBy;
   category: Category;
-  /**
-   * 명상지 / 명상센터 구분. 비우면 둘 다.
-   * category(템플스테이·요가 등 성격)와는 다른 축이라 따로 둡니다.
-   */
-  venueKind?: "명상지" | "명상센터";
 }
 
 export interface PaginationResult<T> {
