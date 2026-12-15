@@ -5,6 +5,7 @@
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import type { Provider } from "@supabase/supabase-js";
+import { Platform } from "react-native";
 import { create } from "zustand";
 import type { ConsentRecord } from "@/components/profile/terms";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
@@ -27,7 +28,13 @@ interface AuthState {
   role: string | null;
   authReady: boolean;
   bootstrapAuth: () => Promise<void>;
-  signInWithProvider: (provider: SocialProvider) => Promise<"ok" | "cancelled">;
+  /**
+   * "redirecting" 은 웹 전용 — 페이지 전체가 로그인 화면으로 넘어가고, 돌아온 뒤 /auth/callback 이
+   * completeWebSignIn 으로 마무리한다.
+   */
+  signInWithProvider: (provider: SocialProvider) => Promise<"ok" | "cancelled" | "redirecting">;
+  /** 웹: /auth/callback 에 붙어 온 code 를 세션으로 바꾸고, 로그인 전에 있던 경로를 돌려준다 */
+  completeWebSignIn: (code: string) => Promise<string>;
   /** 가입 1/4 에서 받은 약관 동의를 계정 메타데이터에 남긴다 */
   saveConsents: (consents: ConsentRecord) => Promise<void>;
   logout: () => Promise<void>;
@@ -36,6 +43,10 @@ interface AuthState {
 }
 
 let listening = false;
+
+/** 웹 로그인으로 자리를 비우기 전 경로. 돌아와서 그 자리로 보낸다 */
+const RETURN_TO_KEY = "auth:returnTo";
+const DEFAULT_RETURN_TO = "/profile";
 
 async function loadRole(userId: string): Promise<string> {
   const { data } = await getSupabase().from("profiles").select("role").eq("id", userId).maybeSingle();
@@ -84,6 +95,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signInWithProvider: async (provider) => {
     const sb = getSupabase();
+    if (Platform.OS === "web") {
+      // 팝업(openAuthSessionAsync)은 모바일 브라우저·인앱 브라우저에서 막히기 쉬워 페이지 전체를 넘긴다.
+      const { pathname, search, origin } = window.location;
+      const here = pathname + search;
+      const returnTo = pathname === "/welcome" || pathname.startsWith("/auth/") ? DEFAULT_RETURN_TO : here;
+      window.sessionStorage.setItem(RETURN_TO_KEY, returnTo);
+      const { error } = await sb.auth.signInWithOAuth({
+        provider: OAUTH_PROVIDER[provider] as Provider,
+        options: { redirectTo: `${origin}/auth/callback` },
+      });
+      if (error) throw new Error(error.message);
+      return "redirecting";
+    }
     const redirectTo = Linking.createURL("auth/callback");
     const { data, error } = await sb.auth.signInWithOAuth({
       // 커스텀 공급자(custom:*)는 supabase-js 의 Provider 목록에 없어 넓혀 넘긴다
@@ -102,6 +126,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (exchangeError) throw new Error(exchangeError.message);
     await get().bootstrapAuth();
     return "ok";
+  },
+
+  completeWebSignIn: async (code) => {
+    const { error } = await getSupabase().auth.exchangeCodeForSession(code);
+    if (error) throw new Error(error.message);
+    await get().bootstrapAuth();
+    const returnTo = window.sessionStorage.getItem(RETURN_TO_KEY);
+    window.sessionStorage.removeItem(RETURN_TO_KEY);
+    return returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : DEFAULT_RETURN_TO;
   },
 
   saveConsents: async (consents) => {
