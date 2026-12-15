@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "buildCommand": "npx expo export -p web",
+  "outputDirectory": "dist",
+  "cleanUrls": true,
+  "rewrites": [
+    { "source": "/region/:regionId/experts", "destination": "/region/[regionId]/experts.html" },
+    { "source": "/region/:regionId", "destination": "/region/[regionId].html" },
+    { "source": "/expert/:expertId/class/:programId", "destination": "/expert/[expertId]/class/[programId].html" },
+    { "source": "/expert/:expertId", "destination": "/expert/[expertId].html" },
+    { "source": "/place/:placeId", "destination": "/place/[placeId].html" }
+  ]
+}
